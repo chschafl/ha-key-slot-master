@@ -7,6 +7,7 @@ PLATFORMS = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.DATETIME,
+    Platform.EVENT,
     Platform.SENSOR,
     Platform.SWITCH,
     Platform.TEXT,
@@ -57,6 +58,12 @@ STORAGE_KEY = f"{DOMAIN}.{{entry_id}}"
 # Fired when the slot was changed on the Z-Wave side (lock keypad, Z-Wave JS
 # UI, another integration) and Key Slot Master adopted the change.
 EVENT_EXTERNAL_CHANGE = f"{DOMAIN}_external_change"
+
+# Event types of the slot's "Code used" event entity: the lock reported that
+# this slot's PIN was entered at its keypad.
+CODE_USED_UNLOCKED = "unlocked"
+CODE_USED_LOCKED = "locked"
+CODE_USED_EVENT_TYPES = [CODE_USED_UNLOCKED, CODE_USED_LOCKED]
 
 # ── Services ──────────────────────────────────────────────────────────
 SERVICE_SET_SLOT = "set_slot"

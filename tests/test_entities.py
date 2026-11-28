@@ -21,6 +21,7 @@ SYNC = "sensor.backdoor_slot_3_sync_status"
 ACTIVE = "binary_sensor.backdoor_slot_3_active_on_lock"
 CLEAR = "button.backdoor_slot_3_clear_active_window"
 RESYNC = "button.backdoor_slot_3_resync"
+CODE_USED = "event.backdoor_slot_3_code_used"
 
 
 async def test_all_entities_created(hass: HomeAssistant, fake_lock, setup_entry):
@@ -37,6 +38,31 @@ async def test_all_entities_created(hass: HomeAssistant, fake_lock, setup_entry)
     assert hass.states.get(ACTIVE).state == "on"
     assert hass.states.get(CLEAR) is not None
     assert hass.states.get(RESYNC) is not None
+    code_used = hass.states.get(CODE_USED)
+    assert code_used.state == "unknown"
+    assert code_used.attributes["event_types"] == ["unlocked", "locked"]
+
+
+async def test_code_used_event(hass: HomeAssistant, fake_lock, freezer, setup_entry):
+    # Event entities store milliseconds; a whole second compares exactly.
+    freezer.move_to("2026-11-28 10:00:00+00:00")
+    fake_lock.status, fake_lock.code = STATUS_ENABLED, "1234"
+    await setup_entry()
+
+    fake_lock.use_code("unlocked")
+    await hass.async_block_till_done()
+    state = hass.states.get(CODE_USED)
+    assert dt_util.parse_datetime(state.state) == dt_util.utcnow()
+    assert state.attributes["event_type"] == "unlocked"
+
+    freezer.tick(timedelta(minutes=5))
+    fake_lock.use_code("locked")
+    await hass.async_block_till_done()
+    state = hass.states.get(CODE_USED)
+    assert dt_util.parse_datetime(state.state) == dt_util.utcnow()
+    assert state.attributes["event_type"] == "locked"
+    # Keypad use is only reported, never written back to the lock.
+    assert fake_lock.writes == []
 
 
 async def test_entities_drive_the_lock(hass: HomeAssistant, fake_lock, setup_entry):
@@ -123,11 +149,13 @@ async def test_slot_device_hangs_off_the_lock_device(hass: HomeAssistant, fake_l
     assert slot_device.name == "Backdoor slot 3"
 
 
-async def test_unload(hass: HomeAssistant, setup_entry):
+async def test_unload(hass: HomeAssistant, fake_lock, setup_entry):
     entry = await setup_entry()
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(CODE).state == "unavailable"
+    assert hass.states.get(CODE_USED).state == "unavailable"
+    assert fake_lock._on_code_used == []
 
 
 async def test_remove_forgets_state_but_not_the_lock(

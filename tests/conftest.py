@@ -59,6 +59,7 @@ class FakeLock:
         self.writes: list[tuple[str, str | None]] = []
         self.refreshes = 0
         self._on_update: Callable[[], None] | None = None
+        self._on_code_used: list[Callable[[str], None]] = []
 
     # ── backend interface ──
     def async_ensure_node(self) -> None:
@@ -108,12 +109,21 @@ class FakeLock:
 
         return _unsub
 
+    def async_subscribe_code_used(self, on_used: Callable[[str], None]) -> Callable[[], None]:
+        self._on_code_used.append(on_used)
+        return lambda: self._on_code_used.remove(on_used)
+
     # ── test helpers ──
     def external_change(self, status: int, code: str | None) -> None:
         """Somebody changed the slot on the Z-Wave side (keypad, Z-Wave JS UI)."""
         self.status, self.code = status, code
         if self._on_update:
             self._on_update()
+
+    def use_code(self, event_type: str = "unlocked") -> None:
+        """Somebody entered this slot's PIN at the keypad."""
+        for on_used in list(self._on_code_used):
+            on_used(event_type)
 
 
 @pytest.fixture(autouse=True)

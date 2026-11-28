@@ -55,6 +55,19 @@
     "binary_sensor": {
       "access_active": { "name": "Am Schloss aktiv" }
     },
+    "event": {
+      "code_used": {
+        "name": "Code verwendet",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "unlocked": "Entriegelt",
+              "locked": "Verriegelt"
+            }
+          }
+        }
+      }
+    },
     "button": {
       "clear_window": { "name": "Zeitfenster entfernen" },
       "resync": { "name": "Neu synchronisieren" }

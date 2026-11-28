@@ -16,6 +16,7 @@ with five controls:
 | **Active from** / **Active to** | `datetime` | Optional time window. The PIN is only on the lock while the window is open. |
 | **Sync status** | `sensor` | `in_sync` · `syncing` · `error` (*could not sync*). Attributes show the last sync time and the last error. |
 | **Active on lock** | `binary_sensor` | On when the lock itself reports the slot as enabled, so you know the code really opens the door. |
+| **Code used** | `event` | Fires `unlocked` each time this slot's PIN unlocks the door at the keypad (`locked` if the lock also reports locking with it). |
 | **Clear active window** | `button` | Removes both window limits. Date/time fields can't be emptied from the UI, so this button does it. |
 | **Resync** | `button` | Reads the slot from the lock and retries a failed sync right away. |
 
@@ -73,6 +74,20 @@ asked. Key Slot Master handles this: it can confirm *that* a code is on the lock
 remembers which code it wrote. A code set directly on such a lock shows as an empty
 **Code** with **Enabled** on (the slot is in use, but the PIN can't be read).
 
+## Which code opened the door
+
+When someone types a PIN, most keypad locks tell Z-Wave which slot it belongs to. Each
+slot's **Code used** event entity fires on that report:
+
+- `unlocked`: the slot's PIN unlocked the door.
+- `locked`: the slot's PIN locked it. Many locks lock with a button instead and don't report a slot.
+
+The lock reports the slot number, not the PIN, so this also works on locks that hide PINs.
+Only keypad use counts: a thumb turn, a key or Home Assistant unlocking the door doesn't fire
+it. Key Slot Master listens for the reports Z-Wave JS already passes to Home Assistant, so
+this costs no battery. A lock that doesn't send these reports never fires the event. Codes
+entered while Home Assistant was not running are not replayed.
+
 ---
 
 ## Installation
@@ -124,6 +139,27 @@ data:
 
 It pairs well with [STR Concierge](https://github.com/chschafl/ha-str-concierge): give each
 guest their door code for the length of their booking.
+
+Do something when a particular code opens the door:
+
+```yaml
+trigger:
+  - trigger: state
+    entity_id: event.backdoor_slot_3_code_used
+    not_from: unavailable   # not when the entity comes back after a restart or reload
+condition:
+  - condition: state
+    entity_id: event.backdoor_slot_3_code_used
+    attribute: event_type
+    state: unlocked
+action:
+  - action: notify.mobile_app_phone
+    data:
+      message: The cleaner just unlocked the back door.
+```
+
+If your Home Assistant's automation editor offers the **Event received** trigger, you can
+also pick the **Code used** entity and **Unlocked** there.
 
 Get notified when a sync fails:
 

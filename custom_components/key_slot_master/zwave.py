@@ -7,17 +7,22 @@ Reads come straight from the Z-Wave JS value cache (no radio traffic). Writes
 go through the public ``zwave_js.set_lock_usercode`` / ``clear_lock_usercode``
 services so they get the same validation and error translation as a user
 calling them by hand.
+
+Keypad use is picked up from the ``zwave_js_notification`` events Home
+Assistant fires for the lock, so it needs no radio traffic either.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+
+from .const import CODE_USED_LOCKED, CODE_USED_UNLOCKED
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,6 +35,38 @@ USERCODE_STATUS_PROPERTY = "userIdStatus"
 STATUS_AVAILABLE = 0
 STATUS_ENABLED = 1
 STATUS_DISABLED = 2
+
+# ── Keypad use ────────────────────────────────────────────────────────
+# Home Assistant relays every Notification CC report as this bus event.
+ZWAVE_NOTIFICATION_EVENT = f"{ZWAVE_DOMAIN}_notification"
+NOTIFICATION_CC = 113
+ACCESS_CONTROL = 6
+# Access Control events that name the user-code slot that was entered.
+CODE_USED_EVENTS = {
+    0x05: CODE_USED_LOCKED,  # Keypad lock operation
+    0x06: CODE_USED_UNLOCKED,  # Keypad unlock operation
+    0x21: CODE_USED_LOCKED,  # Lock operation with User Code
+    0x22: CODE_USED_UNLOCKED,  # Unlock operation with User Code
+}
+# Z-Wave JS reports the slot as {"userId": n} for the keypad events (also
+# for older locks that only send Alarm Type/Level, which its device files
+# map onto these events) and as {"user ID": n} for the 0x21/0x22 events.
+USER_ID_PARAMETERS = ("userId", "user ID")
+
+
+def code_used_event_type(data: Mapping[str, Any], slot: int) -> str | None:
+    """Event type if a ``zwave_js_notification`` reports ``slot``'s PIN being used."""
+    if data.get("command_class") != NOTIFICATION_CC or data.get("type") != ACCESS_CONTROL:
+        return None
+    event_type = CODE_USED_EVENTS.get(data.get("event"))
+    parameters = data.get("parameters")
+    if event_type is None or not isinstance(parameters, Mapping):
+        return None
+    user_id = next((parameters[key] for key in USER_ID_PARAMETERS if key in parameters), None)
+    try:
+        return event_type if int(user_id) == slot else None
+    except TypeError, ValueError:
+        return None
 
 
 class LockUnavailableError(Exception):
@@ -198,6 +235,24 @@ class ZWaveLockBackend:
             self._node = None
 
         return _unsubscribe
+
+    @callback
+    def async_subscribe_code_used(self, on_used: Callable[[str], None]) -> Callable[[], None]:
+        """Call ``on_used(event_type)`` whenever the lock reports this slot's PIN was used.
+
+        Listens on the Home Assistant bus rather than the node, so it keeps
+        working across Z-Wave JS reloads without re-binding.
+        """
+
+        @callback
+        def _handle_notification(event: Event) -> None:
+            event_type = code_used_event_type(event.data, self.slot)
+            if event_type is None or event.data.get("device_id") != self.device_id:
+                return
+            _LOGGER.debug("Slot %s on %s used: %s", self.slot, self.entity_id, event_type)
+            on_used(event_type)
+
+        return self._hass.bus.async_listen(ZWAVE_NOTIFICATION_EVENT, _handle_notification)
 
     @callback
     def _handle_value_updated(self, event: dict[str, Any]) -> None:

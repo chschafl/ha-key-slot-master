@@ -55,6 +55,19 @@
     "binary_sensor": {
       "access_active": { "name": "Active on lock" }
     },
+    "event": {
+      "code_used": {
+        "name": "Code used",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "unlocked": "Unlocked",
+              "locked": "Locked"
+            }
+          }
+        }
+      }
+    },
     "button": {
       "clear_window": { "name": "Clear active window" },
       "resync": { "name": "Resync" }
