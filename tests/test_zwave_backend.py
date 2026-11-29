@@ -7,8 +7,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import async_mock_service
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_mock_service
 
 from custom_components.key_slot_master.zwave import (
     STATUS_AVAILABLE,
@@ -16,6 +17,7 @@ from custom_components.key_slot_master.zwave import (
     LockSlotState,
     LockUnavailableError,
     ZWaveLockBackend,
+    code_used_event_type,
 )
 
 RESOLVE = "homeassistant.components.zwave_js.helpers.async_get_node_from_entity_id"
@@ -157,3 +159,125 @@ async def test_writes_use_zwave_js_services(hass, lock_entry):
         "usercode": "4711",
     }
     assert clear_calls[0].data == {"entity_id": "lock.backdoor_lock", "code_slot": 3}
+
+
+# ── Keypad use ────────────────────────────────────────────────────────
+
+
+def _notification(device_id: str, event: int, parameters, **overrides) -> dict:
+    """A zwave_js_notification event as Home Assistant fires it for a lock."""
+    return {
+        "domain": "zwave_js",
+        "node_id": 7,
+        "endpoint": 0,
+        "device_id": device_id,
+        "command_class": 113,
+        "command_class_name": "Notification",
+        "label": "Access Control",
+        "type": 6,
+        "event": event,
+        "event_label": "Keypad unlock operation",
+        "parameters": parameters,
+        **overrides,
+    }
+
+
+@pytest.mark.parametrize(
+    ("event", "parameters", "expected"),
+    [
+        (0x06, {"userId": 3}, "unlocked"),  # Keypad unlock operation
+        (0x05, {"userId": 3}, "locked"),  # Keypad lock operation
+        (0x22, {"user ID": 3}, "unlocked"),  # Unlock operation with User Code
+        (0x21, {"user ID": 3}, "locked"),  # Lock operation with User Code
+        (0x06, {"userId": "3"}, "unlocked"),
+        (0x06, {"userId": 4}, None),  # another slot
+        (0x06, {"userId": 0}, None),  # master code / one-touch locking
+        (0x06, {}, None),
+        (0x06, None, None),
+        (0x06, {"userId": "abc"}, None),
+        (0x04, None, None),  # RF unlock operation (from Home Assistant)
+        (0x02, None, None),  # Manual unlock operation (thumb turn, key)
+    ],
+)
+def test_code_used_event_type(event, parameters, expected):
+    assert code_used_event_type(_notification("dev", event, parameters), 3) == expected
+
+
+def test_code_used_ignores_other_notifications():
+    other_type = _notification("dev", 0x06, {"userId": 3}, type=7)  # Home Security
+    assert code_used_event_type(other_type, 3) is None
+    entry_control = _notification("dev", 0x06, {"userId": 3}, command_class=111)
+    assert code_used_event_type(entry_control, 3) is None
+
+
+async def test_code_used_subscription(hass, lock_entry):
+    zwave_entry = MockConfigEntry(domain="zwave_js")
+    zwave_entry.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    lock_device = devices.async_get_or_create(
+        config_entry_id=zwave_entry.entry_id, identifiers={("zwave_js", "home-7")}
+    )
+    other_device = devices.async_get_or_create(
+        config_entry_id=zwave_entry.entry_id, identifiers={("zwave_js", "home-8")}
+    )
+    er.async_get(hass).async_update_entity(lock_entry.entity_id, device_id=lock_device.id)
+
+    backend = ZWaveLockBackend(hass, lock_entry.id, 3)
+    used = []
+    unsub = backend.async_subscribe_code_used(used.append)
+    for device_id, event, parameters in (
+        (lock_device.id, 0x06, {"userId": 3}),
+        (lock_device.id, 0x06, {"userId": 4}),  # another slot on the same lock
+        (other_device.id, 0x06, {"userId": 3}),  # slot 3 on another lock
+        (lock_device.id, 0x05, {"userId": 3}),
+    ):
+        hass.bus.async_fire("zwave_js_notification", _notification(device_id, event, parameters))
+    await hass.async_block_till_done()
+    assert used == ["unlocked", "locked"]
+
+    unsub()
+    hass.bus.async_fire("zwave_js_notification", _notification(lock_device.id, 0x06, {"userId": 3}))
+    await hass.async_block_till_done()
+    assert used == ["unlocked", "locked"]
+
+
+async def test_keypad_use_reaches_the_event_entity(hass, lock_entry):
+    """End to end: a zwave_js_notification for slot 3 fires the slot's event entity."""
+    from custom_components.key_slot_master.const import (
+        CONF_LOCK_ENTITY_ID,
+        CONF_LOCK_REGISTRY_ID,
+        CONF_SLOT,
+        DOMAIN,
+    )
+
+    zwave_entry = MockConfigEntry(domain="zwave_js")
+    zwave_entry.add_to_hass(hass)
+    lock_device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=zwave_entry.entry_id, identifiers={("zwave_js", "home-7")}
+    )
+    er.async_get(hass).async_update_entity(lock_entry.entity_id, device_id=lock_device.id)
+    node = FakeNode()
+    node.set_slot(3, STATUS_ENABLED, "1234")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Backdoor slot 3",
+        data={
+            CONF_LOCK_ENTITY_ID: lock_entry.entity_id,
+            CONF_LOCK_REGISTRY_ID: lock_entry.id,
+            CONF_SLOT: 3,
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(RESOLVE, return_value=node):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert hass.states.get("event.backdoor_slot_3_code_used").state == "unknown"
+
+        hass.bus.async_fire(
+            "zwave_js_notification", _notification(lock_device.id, 6, {"userId": 3})
+        )
+        await hass.async_block_till_done()
+
+    state = hass.states.get("event.backdoor_slot_3_code_used")
+    assert state.state not in ("unknown", "unavailable")
+    assert state.attributes["event_type"] == "unlocked"

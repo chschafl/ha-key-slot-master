@@ -11,7 +11,7 @@
         },
         "data_description": {
           "slot": "The user-code slot on the lock (1 – {max_slot}). Whatever is currently programmed in it is taken over.",
-          "name": "Defaults to \"<lock name> slot <number>\"."
+          "name": "Leave empty to use the lock name plus the slot number, e.g. \"Front door slot 3\"."
         }
       }
     },
@@ -54,6 +54,19 @@
     },
     "binary_sensor": {
       "access_active": { "name": "Active on lock" }
+    },
+    "event": {
+      "code_used": {
+        "name": "Code used",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "unlocked": "Unlocked",
+              "locked": "Locked"
+            }
+          }
+        }
+      }
     },
     "button": {
       "clear_window": { "name": "Clear active window" },

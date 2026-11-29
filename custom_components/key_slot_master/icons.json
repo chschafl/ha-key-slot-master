@@ -23,6 +23,9 @@
     "binary_sensor": {
       "access_active": { "default": "mdi:lock-open-variant", "state": { "off": "mdi:lock" } }
     },
+    "event": {
+      "code_used": { "default": "mdi:account-key" }
+    },
     "button": {
       "clear_window": { "default": "mdi:calendar-remove" },
       "resync": { "default": "mdi:refresh" }
