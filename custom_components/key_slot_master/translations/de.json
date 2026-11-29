@@ -11,7 +11,7 @@
         },
         "data_description": {
           "slot": "Der Benutzercode-Platz am Schloss (1 – {max_slot}). Was dort aktuell programmiert ist, wird übernommen.",
-          "name": "Standard: \"<Schlossname> slot <Nummer>\"."
+          "name": "Leer lassen für Schlossname plus Platznummer, z. B. \"Haustür slot 3\"."
         }
       }
     },
